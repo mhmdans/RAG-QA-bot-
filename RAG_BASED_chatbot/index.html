@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Quantum RAG Chatbot</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            margin: 0;
+            padding: 20px;
+            background-color: #f4f6f8;
+            color: #333;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        .container {
+            width: 100%;
+            max-width: 800px;
+            background-color: #fff;
+            padding: 30px;
+            border-radius: 12px;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+        }
+        h1 {
+            color: #1a73e8;
+            margin-top: 0;
+            text-align: center;
+        }
+        #chat-form {
+            display: flex;
+            margin-bottom: 20px;
+        }
+        #query-input {
+            flex-grow: 1;
+            padding: 12px;
+            border: 1px solid #ccc;
+            border-radius: 8px 0 0 8px;
+            font-size: 16px;
+            outline: none;
+        }
+        #query-input:focus {
+            border-color: #1a73e8;
+        }
+        #submit-button {
+            padding: 12px 20px;
+            background-color: #1a73e8;
+            color: white;
+            border: none;
+            border-radius: 0 8px 8px 0;
+            cursor: pointer;
+            font-size: 16px;
+            transition: background-color 0.3s;
+        }
+        #submit-button:hover:not(:disabled) {
+            background-color: #0d47a1;
+        }
+        #submit-button:disabled {
+            background-color: #90b8e9;
+            cursor: not-allowed;
+        }
+        #response-container {
+            border: 1px solid #e0e0e0;
+            padding: 20px;
+            border-radius: 8px;
+            background-color: #fafafa;
+            min-height: 100px;
+        }
+        .answer-section h2 {
+            color: #333;
+            border-bottom: 2px solid #1a73e8;
+            padding-bottom: 5px;
+            margin-top: 0;
+        }
+        .source-section {
+            margin-top: 25px;
+            padding-top: 15px;
+            border-top: 1px dashed #ccc;
+        }
+        .source-section h3 {
+            color: #555;
+            font-size: 1.1em;
+            margin-bottom: 10px;
+        }
+        .source-item {
+            background-color: #fff;
+            padding: 10px;
+            border-left: 4px solid #4CAF50;
+            margin-bottom: 10px;
+            border-radius: 4px;
+            font-size: 0.9em;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+        }
+        .source-item strong {
+            display: block;
+            color: #2e7d32;
+            margin-bottom: 5px;
+        }
+        #loading {
+            text-align: center;
+            color: #1a73e8;
+            font-style: italic;
+            display: none;
+            margin-bottom: 15px;
+        }
+        .error {
+            color: #d32f2f;
+            font-weight: bold;
+            text-align: center;
+            margin-bottom: 15px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Quantum Bases Document Q&A</h1>
+        <form id="chat-form">
+            <input type="text" id="query-input" placeholder="Ask a question about the Quantum Bases documents..." required>
+            <button type="submit" id="submit-button">Ask</button>
+        </form>
+
+        <div id="loading">... Waiting for the AI's response ...</div>
+        
+        <div id="response-container">
+            <p style="text-align: center; color: #777;">Your answers will appear here.</p>
+        </div>
+    </div>
+
+    <script>
+        // Set the URL for your FastAPI endpoint
+        // NOTE: This MUST match the address where your Uvicorn server is running.
+        const API_URL = "http://127.0.0.1:8000/generate"; 
+
+        const form = document.getElementById('chat-form');
+        const input = document.getElementById('query-input');
+        const responseContainer = document.getElementById('response-container');
+        const loadingIndicator = document.getElementById('loading');
+        const submitButton = document.getElementById('submit-button');
+
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const query = input.value.trim();
+            if (!query) return;
+
+            // 1. UI State: Start Loading
+            responseContainer.innerHTML = '';
+            loadingIndicator.style.display = 'block';
+            submitButton.disabled = true;
+
+            try {
+                // 2. Send Request to FastAPI
+                const response = await fetch(API_URL, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({ query: query }),
+                });
+
+                // 3. Handle Errors (HTTP status codes like 400, 500, 503)
+                if (!response.ok) {
+                    const errorData = await response.json();
+                    // Custom error handling for 503 Service Unavailable (RAG chain not initialized)
+                    if (response.status === 503) {
+                         throw new Error(`RAG Service Initialization Error: ${errorData.detail}. Check your Python console.`);
+                    }
+                    throw new Error(`API Error ${response.status}: ${errorData.detail || 'Failed to get a valid response.'}`);
+                }
+
+                // 4. Process Successful Response
+                const data = await response.json();
+                
+                // 5. Render Answer (Replacing newlines with <br> for HTML display)
+                let html = `
+                    <div class="answer-section">
+                        <h2>Answer</h2>
+                        <p>${data.answer.replace(/\n/g, '<br>')}</p>
+                    </div>
+                `;
+
+                // 6. Render Source Documents
+                if (data.source_documents && data.source_documents.length > 0) {
+                    const sourcesHtml = data.source_documents.map(source => {
+                        // Extract just the filename for display
+                        const fileName = source.metadata.source.split(/[\/\\]/).pop();
+                        return `
+                            <div class="source-item">
+                                <strong>Source File: ${fileName}</strong>
+                                <p>${source.content}</p>
+                            </div>
+                        `;
+                    }).join('');
+                    
+                    html += `
+                        <div class="source-section">
+                            <h3>Context Retrieved</h3>
+                            ${sourcesHtml}
+                        </div>
+                    `;
+                }
+                
+                responseContainer.innerHTML = html;
+
+            } catch (error) {
+                // 7. Render Fatal Error
+                console.error("Fetch Error:", error);
+                responseContainer.innerHTML = `<p class="error">An error occurred: ${error.message}</p>`;
+            } finally {
+                // 8. UI State: Stop Loading
+                loadingIndicator.style.display = 'none';
+                submitButton.disabled = false;
+            }
+        });
+    </script>
+</body>
+</html>
